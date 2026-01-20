@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Köfteci Paneli | Düzce Lojistik</title>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body { font-family: 'Inter', sans-serif; background: #fdf2f2; } /* Köfteciye özel hafif kırmızımsı arka plan */
+        #map { height: 300px; width: 100%; border-radius: 12px; }
+        /* Köfteci teması: Izgara Turuncusu ve Kırmızı tonları */
+        .restoran-header { background: linear-gradient(135deg, #991b1b 0%, #ea580c 100%); }
+        .status-badge { padding: 4px 10px; border-radius: 20px; font-size: 10px; font-weight: 700; text-transform: uppercase; }
+        .hazir { background: #fef3c7; color: #92400e; }
+        .yolda { background: #dbeafe; color: #1e40af; }
+        .teslim { background: #dcfce7; color: #166534; }
+    </style>
+</head>
+<body class="bg-slate-50">
+
+    <div class="restoran-header text-white p-6 shadow-lg mb-6">
+        <div class="max-w-7xl mx-auto flex justify-between items-center">
+            <div class="flex items-center gap-4">
+                <div class="bg-white/20 p-3 rounded-full text-2xl">🍢</div>
+                <div>
+                    <h1 id="restoran-adi" class="text-2xl font-black italic">DÜZCE KÖFTE EVİ</h1>
+                    <p class="text-xs font-bold text-red-100 uppercase tracking-widest">Izgara & Lojistik Operasyon</p>
+                </div>
+            </div>
+            <div class="text-right">
+                <p class="text-[10px] font-bold text-red-100 uppercase">Köfteci Günlük Hasılat</p>
+                <p id="sube-ciro" class="text-3xl font-black text-white">0 TL</p>
+            </div>
+        </div>
+    </div>
+
+    <div class="max-w-7xl mx-auto px-4 grid grid-cols-1 lg:grid-cols-3 gap-6">
+        
+        <div class="lg:col-span-1 space-y-4">
+            <h2 class="font-black text-slate-800 flex items-center gap-2">
+                <span class="w-2 h-5 bg-orange-600 rounded-full"></span> PAKETTEKİ KURYELER
+            </h2>
+            <div id="kurye-listesi" class="grid grid-cols-1 gap-3">
+                </div>
+            
+            <div class="bg-white p-2 rounded-xl border border-slate-200 shadow-sm mt-4">
+                <div id="map"></div>
+            </div>
+        </div>
+
+        <div class="lg:col-span-2 space-y-4">
+            <h2 class="font-black text-slate-800 flex items-center gap-2">
+                <span class="w-2 h-5 bg-red-700 rounded-full"></span> IZGARA SİPARİŞ AKIŞI
+            </h2>
+            <div class="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
+                <table class="w-full text-left text-sm">
+                    <thead class="bg-slate-50 text-slate-500 font-bold text-[10px] uppercase border-b">
+                        <tr>
+                            <th class="p-4">Kod</th>
+                            <th class="p-4">Müşteri / Menü</th>
+                            <th class="p-4">Ödeme</th>
+                            <th class="p-4 text-right">İşlem</th>
+                        </tr>
+                    </thead>
+                    <tbody id="siparis-tablo">
+                        </tbody>
+                </table>
+            </div>
+        </div>
+
+    </div>
+
+    <script>
+        const SABIT_NUMARA = "905307938100"; // Operasyon Merkezi Numaranız
+
+        // Köfteciye özel örnek veriler
+        const restoranVerisi = {
+            ad: "Düzce Köfte Evi (Merkez)",
+            siparisler: [
+                { id: 801, musteri: "Veli Y.", adres: "Aziziye Mah. 520. Sk", tutar: 380, odeme: "Nakit", durum: "Hazırlanıyor", kurye: "Kurye 1", lat: 40.841, lng: 31.158 },
+                { id: 802, musteri: "Zeynep L.", adres: "Kalıcı Konutlar 3. Bölge", tutar: 290, odeme: "Kredi Kartı", durum: "Yolda", kurye: "Kurye 3", lat: 40.865, lng: 31.145 },
+                { id: 803, musteri: "Hakan S.", adres: "Şerefiye Mah.", tutar: 560, odeme: "Online", durum: "Hazırlanıyor", kurye: "Kurye 2", lat: 40.838, lng: 31.163 }
+            ]
+        };
+
+        let map = L.map('map').setView([40.845, 31.160], 12);
+        L.tileLayer('https://{s}.tile.osm.org/{z}/{x}/{y}.png').addTo(map);
+        let markers = L.layerGroup().addTo(map);
+
+        function updateUI() {
+            const tablo = document.getElementById('siparis-tablo');
+            const kuryeList = document.getElementById('kurye-listesi');
+            let toplamCiro = 0;
+            let kuryeBazli = {};
+
+            tablo.innerHTML = '';
+            kuryeList.innerHTML = '';
+            markers.clearLayers();
+
+            restoranVerisi.siparisler.forEach(s => {
+                toplamCiro += s.tutar;
+                
+                if(!kuryeBazli[s.kurye]) kuryeBazli[s.kurye] = { paket: 0, ciro: 0 };
+                kuryeBazli[s.kurye].paket++;
+                kuryeBazli[s.kurye].ciro += s.tutar;
+
+                const statusClass = s.durum === 'Hazırlanıyor' ? 'hazir' : (s.durum === 'Yolda' ? 'yolda' : 'teslim');
+                const isBtnDisabled = s.durum !== 'Hazırlanıyor';
+                
+                // Köfteciye özel mesaj formatı
+                const mesaj = `*Düzce Lojistik - Köfteci Bildirimi:*\n\n•Sipariş: #${s.id}\nKurye: ${s.kurye}\nTutar: ${s.tutar} TL / Ödeme: ${s.odeme}\n*Adres:* ${s.adres}\nKonum: http://maps.google.com/maps?q=${s.lat},${s.lng}`;
+
+                tablo.innerHTML += `
+                    <tr class="border-b hover:bg-red-50/30 transition-colors">
+                        <td class="p-4 font-black text-red-900/30">#${s.id}</td>
+                        <td class="p-4">
+                            <p class="font-bold text-slate-800 text-xs">${s.musteri}</p>
+                            <p class="text-[9px] text-slate-400 italic">${s.adres}</p>
+                        </td>
+                        <td class="p-4">
+                            <p class="font-black text-slate-700 text-xs">${s.tutar} TL</p>
+                            <p class="text-[8px] text-slate-400 uppercase font-bold">${s.odeme}</p>
+                        </td>
+                        <td class="p-4 text-right">
+                            <span class="status-badge ${statusClass} block mb-1 text-center">${s.durum}</span>
+                            <a href="https://wa.me/${SABIT_NUMARA}?text=${encodeURIComponent(mesaj)}" 
+                               class="bg-red-600 text-white px-3 py-1 rounded text-[9px] font-black uppercase shadow-sm ${isBtnDisabled ? 'opacity-20 pointer-events-none' : 'hover:bg-red-700'}">PAKETİ ÇIKAR</a>
+                        </td>
+                    </tr>
+                `;
+
+                let col = s.durum === 'Teslim Edildi' ? '#166534' : (s.durum === 'Yolda' ? '#1e40af' : '#ea580c');
+                L.circleMarker([s.lat, s.lng], { radius: 7, fillColor: col, color: "#fff", weight: 2, fillOpacity: 1 }).addTo(markers);
+            });
+
+            Object.keys(kuryeBazli).forEach(k => {
+                kuryeList.innerHTML += `
+                    <div class="bg-white p-3 rounded-xl border border-red-100 shadow-sm flex justify-between items-center border-l-4 border-l-red-600">
+                        <div>
+                            <p class="font-black text-slate-800 text-sm">${k}</p>
+                            <p class="text-[9px] text-slate-400 font-bold uppercase">Izgara Paketi: ${kuryeBazli[k].paket}</p>
+                        </div>
+                        <p class="font-black text-red-600">${kuryeBazli[k].ciro} TL</p>
+                    </div>
+                `;
+            });
+
+            document.getElementById('sube-ciro').innerText = toplamCiro + ' TL';
+            document.getElementById('restoran-adi').innerText = restoranVerisi.ad;
+        }
+
+        updateUI();
+    </script>
+</body>
+</html>
